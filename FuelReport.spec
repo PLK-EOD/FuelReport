@@ -39,8 +39,7 @@ a = Analysis(
     runtime_hooks=["pyinstaller_hooks/runtime_tk.py"],
     excludes=[
         "requests", "aiohttp", "urllib3", "httpx", "boto3",
-        "socket", "_socket", "ssl", "_ssl", "ftplib", "smtplib",
-        "pytest", "unittest", "tests",
+        "pytest", "tests",
     ],
     noarchive=False,
     optimize=1,
