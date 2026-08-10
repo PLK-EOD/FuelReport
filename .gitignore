@@ -1,0 +1,45 @@
+# Python environments and caches
+.venv/
+.venv-build/
+venv/
+__pycache__/
+*.pyc
+
+# Generated builds
+build/
+dist/
+dist-portable/
+
+# Operational data and generated reports
+input/
+input_original/
+input_anonymized/
+output/
+*.xls
+*.xlsx
+*.xlsm
+*.csv
+*.log
+vehicle_number_mapping*
+identifier_validation*
+write_log*
+validation_report*
+build_audit*
+
+# Secrets and signing material
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Personal editor configuration
+.vscode/
+.idea/
+
+# Project-local tooling not required to build FuelReport
+FuelAnonymizer/
+src/check_anonymization.py
+src/inspect_excel.py
+src/inspect_target.py
