@@ -17,6 +17,8 @@ from csv_safety import protect_identifier_fields
 from identifier_normalizer import IdentifierNormalizationError, normalize_identifier
 from input_workbook import open_input_workbook
 from oil_support import find_source_oil_header
+from progress import ProgressCallback, ProgressUpdate, emit_progress
+from validation_issues import ValidationIssue, sorted_issues
 
 
 FIELDS = ("severity", "source_type", "file_name", "sheet_name", "cell", "original_value", "normalized_value", "excel_type", "issue_code", "description")
@@ -39,13 +41,17 @@ def excel_type(cell) -> str:
 
 
 def add(rows, severity, source_type, path, ws, cell, issue_code, description, normalized=""):
-    rows.append({
-        "severity": severity, "source_type": source_type, "file_name": path.name,
-        "sheet_name": ws.title if ws else "", "cell": cell.coordinate if cell else "",
-        "original_value": "" if cell is None or cell.value is None else str(cell.value),
-        "normalized_value": normalized, "excel_type": excel_type(cell) if cell else "",
-        "issue_code": issue_code, "description": description,
-    })
+    rows.append(ValidationIssue.from_validation_cell(
+        severity,
+        source_type,
+        path,
+        ws,
+        cell,
+        issue_code,
+        description,
+        normalized,
+        excel_type(cell) if cell else "",
+    ))
 
 
 def normalization_issues(cell, normalized: str) -> list[tuple[str, str, str]]:
@@ -68,11 +74,22 @@ def normalization_issues(cell, normalized: str) -> list[tuple[str, str, str]]:
     return issues
 
 
-def validate_selected_files(report_path: Path, pzp_paths: list[Path], warehouse_paths: list[Path], output_csv: Path, other_unit_paths: list[Path] | None = None) -> dict[str, int]:
-    rows = []
+def validate_selected_files(
+    report_path: Path,
+    pzp_paths: list[Path],
+    warehouse_paths: list[Path],
+    output_csv: Path,
+    other_unit_paths: list[Path] | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> dict[str, object]:
+    rows: list[ValidationIssue] = []
     target_locations: dict[str, list[tuple[str, int, str]]] = defaultdict(list)
     checked_keys: set[tuple[str, str, str]] = set()
     detected_blocks = []
+    source_groups = (("PZP", pzp_paths), ("WAREHOUSE", warehouse_paths), ("OTHER_UNIT", other_unit_paths or []))
+    total_files = 1 + sum(len(paths) for _, paths in source_groups)
+    completed_files = 0
+    emit_progress(progress_callback, ProgressUpdate.determinate("Перевірка даних", completed_files, total_files))
     try:
         report_book = load_workbook(report_path, read_only=False, data_only=False)
         try:
@@ -106,8 +123,10 @@ def validate_selected_files(report_path: Path, pzp_paths: list[Path], warehouse_
             report_book.close()
     except (InvalidFileException, OSError, ValueError) as error:
         add(rows, BLOCKING_ERROR, "REPORT", report_path, None, None, "DAMAGED_FILE", str(error))
+    completed_files += 1
+    emit_progress(progress_callback, ProgressUpdate.determinate("Перевірка даних", completed_files, total_files))
 
-    for source_type, paths in (("PZP", pzp_paths), ("WAREHOUSE", warehouse_paths), ("OTHER_UNIT", other_unit_paths or [])):
+    for source_type, paths in source_groups:
         for path in paths:
             try:
                 workbook = open_input_workbook(path, data_only=False)
@@ -153,21 +172,31 @@ def validate_selected_files(report_path: Path, pzp_paths: list[Path], warehouse_
                     workbook.close()
             except (InvalidFileException, OSError, ValueError) as error:
                 add(rows, BLOCKING_ERROR, source_type, path, None, None, "DAMAGED_FILE", str(error))
+            finally:
+                completed_files += 1
+                emit_progress(progress_callback, ProgressUpdate.determinate("Перевірка даних", completed_files, total_files))
 
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     with output_csv.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=FIELDS)
         writer.writeheader()
-        writer.writerows(protect_identifier_fields(rows, {"original_value", "normalized_value"}))
-    return {
+        legacy_rows = [issue.to_legacy_csv_row() for issue in rows]
+        writer.writerows(protect_identifier_fields(legacy_rows, {"original_value", "normalized_value"}))
+    problem_issues = sorted_issues(issue for issue in rows if issue.problem_type != "OK")
+    summary = {
         "checked": len(checked_keys),
-        "auto_normalized": sum(row["severity"] == "AUTO_NORMALIZED" for row in rows),
-        "warnings": sum(row["severity"] == "WARNING" for row in rows),
-        "row_errors": sum(row["severity"] == ROW_ERROR for row in rows),
-        "blocking_errors": sum(row["severity"] == BLOCKING_ERROR for row in rows),
-        "missing": sum(row["issue_code"] == "MISSING_IN_REPORT" for row in rows),
-        "ambiguous": sum(row["issue_code"] == "DUPLICATE_IN_FUEL_BLOCK" for row in rows),
-        "dates": sum(row["issue_code"] == "DATE_IDENTIFIER" for row in rows),
-        "numeric": sum(row["issue_code"] == "NUMERIC_EXCEL_TYPE" for row in rows),
-        "alphabet": sum(row["issue_code"] == "CYRILLIC_LATIN_NORMALIZED" for row in rows),
+        "auto_normalized": sum(issue.legacy_severity == "AUTO_NORMALIZED" for issue in rows),
+        "warnings": sum(issue.legacy_severity == "WARNING" for issue in rows),
+        "row_errors": sum(issue.legacy_severity == ROW_ERROR for issue in rows),
+        "blocking_errors": sum(issue.legacy_severity == BLOCKING_ERROR for issue in rows),
+        "critical_issues": sum(issue.severity == "CRITICAL" for issue in rows),
+        "missing": sum(issue.problem_type == "MISSING_IN_REPORT" for issue in rows),
+        "ambiguous": sum(issue.problem_type == "DUPLICATE_IN_FUEL_BLOCK" for issue in rows),
+        "dates": sum(issue.problem_type == "DATE_IDENTIFIER" for issue in rows),
+        "numeric": sum(issue.problem_type == "NUMERIC_EXCEL_TYPE" for issue in rows),
+        "alphabet": sum(issue.problem_type == "CYRILLIC_LATIN_NORMALIZED" for issue in rows),
+        "issues": problem_issues,
+        "validation_csv": output_csv,
     }
+    emit_progress(progress_callback, ProgressUpdate.completed("Перевірку завершено", blocked=bool(summary["blocking_errors"])))
+    return summary

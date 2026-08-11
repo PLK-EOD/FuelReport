@@ -7,6 +7,9 @@
 - source-row traceability;
 - processed source audit log;
 - original source integrity protection.
+- structured validation issues with severity and source traceability;
+- filterable validation details and XLSX validation report export.
+- simplified main workflow with callback-driven determinate/indeterminate progress.
 
 ## 1.0.3
 

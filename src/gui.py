@@ -11,13 +11,50 @@ from tkinter import filedialog, ttk
 from openpyxl.utils.exceptions import InvalidFileException
 
 from ui.components import Card, FlatButton, StatusDot, Tooltip
-from ui.dialogs import about, modal
+from ui.dialogs import about, modal, validation_details_dialog
 from ui.theme import apply_windows_titlebar_theme, effective_theme, palette, set_customtkinter_appearance
+from progress import ProgressUpdate
+from validation_issues import export_validation_report
 from workflow import check_files, generate, validate_inputs
 
 
 def formation_allowed(validation_summary: dict[str, int]) -> bool:
     return validation_summary.get("blocking_errors", 0) == 0
+
+
+def critical_issue_count(validation_summary: dict[str, object]) -> int:
+    return int(validation_summary.get("critical_issues", validation_summary.get("blocking_errors", 0)) or 0)
+
+
+def blocking_validation_message(validation_summary: dict[str, object]) -> str:
+    count = critical_issue_count(validation_summary)
+    last_two = count % 100
+    last = count % 10
+    noun = "критичну помилку" if last == 1 and last_two != 11 else "критичні помилки" if last in (2, 3, 4) and not 12 <= last_two <= 14 else "критичних помилок"
+    return f"Формування заблоковано: виявлено {count} {noun}. Перегляньте деталі перевірки."
+
+
+def attention_issue_count(validation_summary: dict[str, object]) -> int:
+    issues = validation_summary.get("issues", [])
+    if isinstance(issues, list):
+        return sum(issue.get("severity") in {"ERROR", "WARNING"} for issue in issues if isinstance(issue, dict))
+    return int(validation_summary.get("row_errors", 0) or 0) + int(validation_summary.get("warnings", 0) or 0)
+
+
+def validation_presentation(validation_summary: dict[str, object] | None) -> dict[str, object]:
+    if not validation_summary:
+        return {"message": "Дані ще не перевірено", "attention": 0, "critical": 0, "button": "Деталі перевірки"}
+    critical = critical_issue_count(validation_summary)
+    attention = attention_issue_count(validation_summary)
+    if critical:
+        message = f"Формування заблоковано.\nВиявлено критичних проблем: {critical}."
+        button = "Відкрити проблеми"
+    else:
+        message = "Перевірку завершено.\nКритичних проблем не виявлено."
+        if attention:
+            message += f" Потребують уваги: {attention}."
+        button = "Деталі перевірки"
+    return {"message": message, "attention": attention, "critical": critical, "button": button}
 
 
 class FuelReportApp(tk.Tk):
@@ -31,7 +68,7 @@ class FuelReportApp(tk.Tk):
         self.warehouse_paths: list[Path] = []
         self.other_unit_paths: list[Path] = []
         self.output_dir: Path | None = None
-        self.validation_summary: dict[str, int] | None = None
+        self.validation_summary: dict[str, object] | None = None
         self.generation_summary: dict[str, object] | None = None
         self.busy = False
         self._about_window = None
@@ -84,15 +121,20 @@ class FuelReportApp(tk.Tk):
         self._build_validation_card()
         self._build_generation_card()
 
-        footer = tk.Frame(self, bg=self.colors["card"], height=36, highlightbackground=self.colors["border"], highlightthickness=1)
+        footer = tk.Frame(self, bg=self.colors["card"], highlightbackground=self.colors["border"], highlightthickness=1)
         footer.pack(fill="x", side="bottom")
-        self.status_label = tk.Label(footer, text=self.status_text, bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 9))
-        self.status_label.pack(side="left", padx=16, pady=8)
-        about_link = tk.Label(footer, text="© 2026 Дмитро Поляк  •  Про програму", cursor="hand2", bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 9))
-        about_link.pack(side="left", padx=(8, 0), pady=8)
+        footer_top = tk.Frame(footer, bg=self.colors["card"])
+        footer_top.pack(fill="x", padx=16, pady=(7, 3))
+        self.progress_status_label = tk.Label(footer_top, text=self.status_text, bg=self.colors["card"], fg=self.colors["text"], font=("Segoe UI Semibold", 9), anchor="w")
+        self.progress_status_label.pack(side="left", fill="x", expand=True)
+        self.progress_percent_label = tk.Label(footer_top, text="", bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 9), width=5, anchor="e")
+        self.progress_percent_label.pack(side="right")
+        about_link = tk.Label(footer_top, text="Про програму", cursor="hand2", bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 9))
+        about_link.pack(side="right", padx=(10, 0))
         about_link.bind("<Button-1>", lambda _event: about(self, self.colors))
-        FlatButton(footer, self.colors, "Технічний журнал", self.show_technical_log, subtle=True, font=("Segoe UI", 9), pady=4).pack(side="right", padx=10, pady=4)
-        self.progress = ttk.Progressbar(footer, mode="indeterminate", length=150)
+        FlatButton(footer_top, self.colors, "Деталі", self.show_technical_log, subtle=True, font=("Segoe UI", 8), padx=9, pady=3).pack(side="right", padx=(8, 0))
+        self.progress = ttk.Progressbar(footer, mode="determinate", maximum=100, value=0)
+        self.progress.pack(fill="x", padx=16, pady=(0, 9))
         self._update_buttons()
 
     def _change_theme(self, _value=None) -> None:
@@ -251,16 +293,14 @@ class FuelReportApp(tk.Tk):
     def _build_validation_card(self) -> None:
         card = self._card("Перевірка даних")
         self.validation_title_label = card.winfo_children()[0]
-        self.validation_state_label = tk.Label(card, text="Дані ще не перевірено", bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 10))
+        self.validation_state_label = tk.Label(card, text="Дані ще не перевірено", bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 10), wraplength=670, justify="left")
         self.validation_state_label.pack(anchor="w", padx=16)
-        metrics = (("Перевірено", "—"), ("Нормалізовано", "—"), ("Попередження", "—"), ("Помилки рядків", "—"), ("Критичні", "—"))
-        self.validation_metric_labels = self._metrics(card, metrics)
+        self.validation_counts_label = tk.Label(card, text="Проблеми: —   ·   Критичні: —", bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 9))
+        self.validation_counts_label.pack(anchor="w", padx=16, pady=(7, 9))
         actions = tk.Frame(card, bg=self.colors["card"])
         actions.pack(fill="x", padx=16, pady=(0, 14))
-        self.validation_report_button = FlatButton(actions, self.colors, "Відкрити звіт перевірки", lambda: self.open_file("identifier_validation.csv"), accent=True)
-        self.validation_report_button.pack(side="left")
-        self.validation_details_button = FlatButton(actions, self.colors, "Показати деталі", self.show_validation_details, subtle=True)
-        self.validation_details_button.pack(side="left", padx=7)
+        self.validation_details_button = FlatButton(actions, self.colors, "Деталі перевірки", self.show_validation_details, subtle=True)
+        self.validation_details_button.pack(side="left")
         self._update_validation_card()
 
     def _build_generation_card(self) -> None:
@@ -268,17 +308,12 @@ class FuelReportApp(tk.Tk):
         self.generation_title_label = card.winfo_children()[0]
         self.generation_state_label = tk.Label(card, text="Донесення ще не сформовано", bg=self.colors["card"], fg=self.colors["muted"], font=("Segoe UI", 10), padx=10, pady=4)
         self.generation_state_label.pack(anchor="w", padx=16)
-        metrics = (("Записано", "—"), ("Already correct", "—"), ("Пропущено", "—"), ("Конфлікти", "—"), ("Формули", "—"), ("Не знайдено", "—"), ("Витрата заповнено", "—"), ("Конфлікти витрати", "—"), ("Масла отримано", "—"), ("Масла витрачено", "—"), ("Номенклатури масел", "—"), ("Невідомі масла", "—"), ("Конфлікти масел", "—"))
-        self.generation_metric_labels = self._metrics(card, metrics)
-        self.processed_metric_labels = self._metrics(card, (("Опрацьовані роздатки", "—"), ("Зелені рядки", "—"), ("Жовті рядки", "—"), ("Червоні рядки", "—")))
         actions = tk.Frame(card, bg=self.colors["card"])
         actions.pack(fill="x", padx=16, pady=(0, 14))
         self.open_result_button = FlatButton(actions, self.colors, "Відкрити донесення", self.open_generated_report, accent=True)
         self.open_result_button.pack(side="left")
         self.open_result_folder_button = FlatButton(actions, self.colors, "Відкрити папку", self.open_output, subtle=True)
         self.open_result_folder_button.pack(side="left", padx=7)
-        self.open_log_button = FlatButton(actions, self.colors, "Відкрити журнал", self.open_generated_log, subtle=True)
-        self.open_log_button.pack(side="left")
         self._update_generation_card()
 
     def _metrics(self, card, metrics) -> dict[str, tk.Label]:
@@ -336,41 +371,38 @@ class FuelReportApp(tk.Tk):
     def _update_validation_card(self) -> None:
         s = self.validation_summary
         state = "normal" if s else "disabled"
-        self.validation_report_button.configure(state=state)
         self.validation_details_button.configure(state=state)
         if not s:
             self.validation_title_label.configure(text="Перевірка даних")
             self.validation_state_label.configure(text="Дані ще не перевірено", fg=self.colors["muted"])
-            for label in self.validation_metric_labels.values():
-                label.configure(text="—")
+            self.validation_counts_label.configure(text="Проблеми: —   ·   Критичні: —")
+            self.validation_details_button.configure(text="Деталі перевірки")
             return
-        color = self.colors["danger"] if s["blocking_errors"] else self.colors["warning"] if s["row_errors"] or s["warnings"] else self.colors["success"]
+        presentation = validation_presentation(s)
+        critical = int(presentation["critical"])
+        attention = int(presentation["attention"])
+        color = self.colors["danger"] if critical else self.colors["warning"] if attention else self.colors["success"]
         self.validation_title_label.configure(text="Перевірка завершена")
-        self.validation_state_label.configure(text="Без критичних помилок" if not s["blocking_errors"] else "Формування заблоковано", fg=color)
-        values = {"Перевірено": s["checked"], "Нормалізовано": s["auto_normalized"], "Попередження": s["warnings"], "Помилки рядків": s["row_errors"], "Критичні": s["blocking_errors"]}
-        for name, value in values.items():
-            self.validation_metric_labels[name].configure(text=str(value))
+        self.validation_details_button.configure(text=str(presentation["button"]))
+        self.validation_state_label.configure(text=str(presentation["message"]), fg=color)
+        self.validation_counts_label.configure(text=f"Проблеми: {attention + critical}   ·   Критичні: {critical}")
 
     def _update_generation_card(self) -> None:
         s = self.generation_summary
         state = "normal" if s and s["validation_pass"] else "disabled"
-        for button in (self.open_result_button, self.open_result_folder_button, self.open_log_button):
+        for button in (self.open_result_button, self.open_result_folder_button):
             button.configure(state=state)
         if not s:
             self.generation_title_label.configure(text="Результат формування")
             self.generation_state_label.configure(text="Донесення ще не сформовано", bg=self.colors["card"], fg=self.colors["muted"])
-            for label in self.generation_metric_labels.values():
-                label.configure(text="—")
             return
         passed = s["validation_pass"]
-        self.generation_title_label.configure(text="Донесення сформовано" if passed else "Перевірка результату не пройдена")
-        self.generation_state_label.configure(text="PASS" if passed else "FAIL", bg=self.colors["success"] if passed else self.colors["danger"], fg="#FFFFFF")
-        values = {"Записано": s["written"], "Already correct": s["already_correct"], "Пропущено": s["skipped"], "Конфлікти": s["conflict_nonzero"], "Формули": s["protected_formula"], "Не знайдено": s["not_found"], "Витрата заповнено": s["consumption_written"], "Конфлікти витрати": s["consumption_conflict_nonzero"], "Масла отримано": s.get("oil_received_written", 0), "Масла витрачено": s.get("oil_used_written", 0), "Номенклатури масел": s.get("oil_nomenclature_written", 0), "Невідомі масла": s.get("oil_unknown_nomenclatures", 0), "Конфлікти масел": s.get("oil_conflicts", 0)}
-        for name, value in values.items():
-            self.generation_metric_labels[name].configure(text=str(value))
-        processed_values = {"Опрацьовані роздатки": len(s.get("processed_files", [])), "Зелені рядки": s.get("processed_green", 0), "Жовті рядки": s.get("processed_yellow", 0), "Червоні рядки": s.get("processed_red", 0)}
-        for name, value in processed_values.items():
-            self.processed_metric_labels[name].configure(text=str(value))
+        self.generation_title_label.configure(text="Результат готовий" if passed else "Не вдалося підтвердити результат")
+        if passed:
+            text = f"Донесення успішно сформовано.\nОпрацьовані роздатки: {len(s.get('processed_files', []))}."
+            self.generation_state_label.configure(text=text, bg=self.colors["card"], fg=self.colors["success"])
+        else:
+            self.generation_state_label.configure(text="Перегляньте деталі перевірки результату.", bg=self.colors["card"], fg=self.colors["danger"])
 
     def _excel_files(self, multiple=False, allow_legacy=False):
         pattern = "*.xlsx *.xlsm *.xls" if allow_legacy else "*.xlsx *.xlsm"
@@ -414,9 +446,6 @@ class FuelReportApp(tk.Tk):
         self.verified = False
         self.validation_summary = None
         self.generation_summary = None
-        if hasattr(self, "processed_metric_labels"):
-            for label in self.processed_metric_labels.values():
-                label.configure(text="—")
         self._log(reason + ". Потрібна повторна перевірка.")
         self._update_report_card()
         self._update_distribution_card("pzp")
@@ -460,18 +489,36 @@ class FuelReportApp(tk.Tk):
         self.busy = True
         self.status_text = stage
         self._log(stage)
+        self._apply_progress(ProgressUpdate.indeterminate(stage))
         self._update_buttons()
-        self.progress.pack(side="right", padx=12, pady=9)
-        self.progress.start(12)
         threading.Thread(target=self._worker, args=(worker, args), daemon=True).start()
 
     def _worker(self, worker, args) -> None:
         try:
-            result = worker(*args)
+            result = worker(*args, progress_callback=self._queue_progress)
         except Exception as error:
             self.after(0, self._finish_error, error)
         else:
             self.after(0, self._finish_success, worker, result)
+
+    def _queue_progress(self, update: ProgressUpdate) -> None:
+        self.after(0, self._apply_progress, update)
+
+    def _apply_progress(self, update: ProgressUpdate) -> None:
+        self.progress.stop()
+        self.status_text = update.message
+        self.progress_status_label.configure(text=update.message)
+        percentage = update.percentage
+        if update.state == "indeterminate":
+            self.progress.configure(mode="indeterminate", maximum=100, value=0)
+            self.progress_percent_label.configure(text="")
+            self.progress.start(12)
+        elif update.state in {"determinate", "completed"}:
+            self.progress.configure(mode="determinate", maximum=100, value=percentage or 0)
+            self.progress_percent_label.configure(text=f"{percentage}%" if percentage is not None else "")
+        else:
+            self.progress.configure(mode="determinate", maximum=100, value=0)
+            self.progress_percent_label.configure(text="")
 
     def start_check(self) -> None:
         self.verified = False
@@ -488,8 +535,6 @@ class FuelReportApp(tk.Tk):
 
     def _finish_success(self, worker, result) -> None:
         self.busy = False
-        self.progress.stop()
-        self.progress.pack_forget()
         if worker is check_files:
             self.validation_summary = result
             self.verified = formation_allowed(result)
@@ -498,14 +543,16 @@ class FuelReportApp(tk.Tk):
             self._update_validation_card()
             self._update_generation_card()
             self._update_buttons()
+            self._apply_progress(ProgressUpdate.completed("Перевірку завершено", blocked=not self.verified))
             if result["blocking_errors"]:
-                modal(self, self.colors, "Критична помилка", "Формування заблоковано. Відкрийте звіт перевірки для деталей.")
+                modal(self, self.colors, "Критична помилка", blocking_validation_message(result))
         else:
             self.generation_summary = result
             self._log(f"Формування: written={result['written']}, consumption_written={result['consumption_written']}, consumption_conflicts={result['consumption_conflict_nonzero']}, validation={result['validation_pass']}")
             self._set_status("Завершено" if result["validation_pass"] else "Validation не пройдено")
             self._update_generation_card()
             self._update_buttons()
+            self._apply_progress(ProgressUpdate.completed("Готово") if result["validation_pass"] else ProgressUpdate.failed())
             if not result["validation_pass"]:
                 modal(self, self.colors, "Помилка перевірки результату", "Донесення не позначено як успішно сформоване. Перегляньте validation_report.txt.")
 
@@ -515,8 +562,7 @@ class FuelReportApp(tk.Tk):
     def _finish_error(self, error: Exception) -> None:
         self.busy = False
         self.verified = False
-        self.progress.stop()
-        self.progress.pack_forget()
+        self._apply_progress(ProgressUpdate.failed())
         self._show_error(error)
         self._update_buttons()
 
@@ -534,13 +580,13 @@ class FuelReportApp(tk.Tk):
         else:
             text = str(error) or "Невідома помилка."
         self._log("ПОМИЛКА: " + text)
-        self._set_status(text)
+        self._apply_progress(ProgressUpdate.failed())
         modal(self, self.colors, "Помилка", text)
 
     def _set_status(self, text: str) -> None:
         self.status_text = text
-        if hasattr(self, "status_label"):
-            self.status_label.configure(text=text)
+        if hasattr(self, "progress_status_label"):
+            self.progress_status_label.configure(text=text)
 
     def _log(self, text: str) -> None:
         self.technical_log.append(text)
@@ -552,9 +598,21 @@ class FuelReportApp(tk.Tk):
     def show_validation_details(self) -> None:
         if not self.validation_summary:
             return
-        s = self.validation_summary
-        details = [f"Перевірено ідентифікаторів: {s['checked']}", f"Автоматично нормалізовано: {s['auto_normalized']}", f"Попереджень: {s['warnings']}", f"Помилок рядків: {s['row_errors']}", f"Критичних помилок: {s['blocking_errors']}", f"Відсутніх у донесенні: {s['missing']}", f"Неоднозначних дублів: {s['ambiguous']}", f"Дат замість номерів: {s['dates']}", f"Числових ідентифікаторів: {s['numeric']}", f"Кирилиця/латиниця: {s['alphabet']}"]
-        modal(self, self.colors, "Деталі перевірки", "Підсумок локальної перевірки", details=details)
+        initial_filter = "CRITICAL" if critical_issue_count(self.validation_summary) else "ALL"
+        validation_details_dialog(
+            self,
+            self.colors,
+            self.validation_summary,
+            self.export_current_validation_report,
+            initial_filter=initial_filter,
+        )
+
+    def export_current_validation_report(self) -> Path:
+        if not self.validation_summary or not self.output_dir:
+            raise ValueError("Спочатку виконайте локальну перевірку та оберіть папку результату.")
+        path = export_validation_report(self.validation_summary.get("issues", []), self.output_dir)
+        self._log(f"Експортовано звіт перевірки: {path.name}")
+        return path
 
     def show_technical_log(self) -> None:
         modal(self, self.colors, "Технічний журнал", "Події поточного сеансу", details=self.technical_log or ["Подій ще немає"])

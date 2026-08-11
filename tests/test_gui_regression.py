@@ -32,9 +32,11 @@ class GuiWorkflowRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             output_dir = Path(directory)
-            validation = check_files(report, pzp, warehouse, output_dir)
+            validation_progress = []
+            validation = check_files(report, pzp, warehouse, output_dir, progress_callback=validation_progress.append)
             self.assertEqual(validation["blocking_errors"], 0)
-            result = generate(report, pzp, warehouse, output_dir)
+            generation_progress = []
+            result = generate(report, pzp, warehouse, output_dir, progress_callback=generation_progress.append)
             self.assertEqual(result["written"], 444)
             self.assertEqual(result["already_correct"], 13)
             self.assertEqual(result["skipped"], 7)
@@ -43,6 +45,15 @@ class GuiWorkflowRegressionTests(unittest.TestCase):
             self.assertEqual(result["not_found"], 0)
             self.assertGreater(result["consumption_written"], 0)
             self.assertTrue(result["validation_pass"])
+            self.assertEqual(validation_progress[-1].percentage, 100)
+            self.assertEqual(generation_progress[-1].percentage, 100)
+            self.assertEqual(generation_progress[-1].message, "Донесення успішно сформовано.")
+            stages = [update.stage for update in generation_progress]
+            self.assertIn("Підготовка", stages)
+            self.assertIn("Читання файлів", stages)
+            self.assertIn("Формування донесення", stages)
+            self.assertIn("Створення оброблених копій", stages)
+            self.assertIn("Збереження результатів", stages)
 
             baseline = load_workbook(baseline_path, data_only=False)
             generated = load_workbook(result["output_file"], data_only=False)
@@ -60,9 +71,9 @@ class GuiWorkflowRegressionTests(unittest.TestCase):
                         allowed_feature_columns.update(oil_columns["nomenclatures"].values())
                     for row in range(1, left.max_row + 1):
                         for column in range(1, left.max_column + 1):
-                            if column in allowed_feature_columns:
-                                continue
-                            self.assertEqual(left.cell(row, column).value, right.cell(row, column).value)
+                            if column not in allowed_feature_columns:
+                                self.assertEqual(left.cell(row, column).value, right.cell(row, column).value)
+                            self.assertEqual(left.cell(row, column).style_id, right.cell(row, column).style_id)
             finally:
                 baseline.close()
                 generated.close()

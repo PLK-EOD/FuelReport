@@ -11,6 +11,7 @@ from identifier_validator import validate_selected_files
 from write_report import LOG_FIELDS, process_report
 from csv_safety import decode_excel_safe_identifier, protect_identifier_fields
 from processed_sources import create_processed_sources
+from progress import ProgressCallback, ProgressUpdate, emit_progress
 
 
 REPORT_EXTENSIONS = {".xlsx", ".xlsm"}
@@ -37,14 +38,29 @@ def validate_inputs(report: Path, pzp: list[Path], warehouse: list[Path], output
         raise FileNotFoundError(f"Папка результату недоступна: {output_dir}")
 
 
-def check_files(report: Path, pzp: list[Path], warehouse: list[Path], output_dir: Path, other_unit: list[Path] | None = None) -> dict[str, int]:
+def check_files(
+    report: Path,
+    pzp: list[Path],
+    warehouse: list[Path],
+    output_dir: Path,
+    other_unit: list[Path] | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> dict[str, object]:
     other_unit = other_unit or []
     validate_inputs(report, pzp, warehouse, output_dir, other_unit)
-    return validate_selected_files(report, pzp, warehouse, output_dir / "identifier_validation.csv", other_unit)
+    return validate_selected_files(report, pzp, warehouse, output_dir / "identifier_validation.csv", other_unit, progress_callback)
 
 
-def generate(report: Path, pzp: list[Path], warehouse: list[Path], output_dir: Path, other_unit: list[Path] | None = None) -> dict[str, object]:
+def generate(
+    report: Path,
+    pzp: list[Path],
+    warehouse: list[Path],
+    output_dir: Path,
+    other_unit: list[Path] | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> dict[str, object]:
     other_unit = other_unit or []
+    emit_progress(progress_callback, ProgressUpdate.indeterminate("Підготовка", "Підготовка файлів..."))
     validate_inputs(report, pzp, warehouse, output_dir, other_unit)
     output_file = output_dir / "report_test_filled.xlsx"
     if output_file.exists():
@@ -54,7 +70,9 @@ def generate(report: Path, pzp: list[Path], warehouse: list[Path], output_dir: P
     try:
         with tempfile.NamedTemporaryFile(prefix="dry_run_", suffix=".csv", dir=output_dir, delete=False) as handle:
             temporary_path = Path(handle.name)
+        emit_progress(progress_callback, ProgressUpdate.indeterminate("Читання файлів", "Читання файлів..."))
         run_dry_run(report, sources, temporary_path)
+        emit_progress(progress_callback, ProgressUpdate.indeterminate("Формування донесення", "Формування донесення..."))
         summary = process_report(report, temporary_path, output_dir)
         validation_csv = output_dir / "identifier_validation.csv"
         row_error_logs = []
@@ -81,13 +99,17 @@ def generate(report: Path, pzp: list[Path], warehouse: list[Path], output_dir: P
         summary["skipped"] += len(row_error_logs)
         if not summary["validation_pass"]:
             summary.update({"processed_files": [], "processed_green": 0, "processed_yellow": 0, "processed_red": 0, "processed_warning": ""})
+            emit_progress(progress_callback, ProgressUpdate.failed("Не вдалося підтвердити коректність сформованого донесення."))
             return summary
         try:
+            emit_progress(progress_callback, ProgressUpdate.indeterminate("Створення оброблених копій", "Створення оброблених копій..."))
             summary.update(create_processed_sources(temporary_path, Path(summary["log_file"]), output_dir))
             summary["processed_warning"] = ""
         except Exception as error:
             summary.update({"processed_files": [], "processed_green": 0, "processed_yellow": 0, "processed_red": 0})
             summary["processed_warning"] = f"Донесення сформовано, але не вдалося створити опрацьовану копію роздатки: {error}"
+        emit_progress(progress_callback, ProgressUpdate.indeterminate("Збереження результатів", "Збереження результатів..."))
+        emit_progress(progress_callback, ProgressUpdate.completed("Донесення успішно сформовано."))
         return summary
     finally:
         if temporary_path and temporary_path.exists():

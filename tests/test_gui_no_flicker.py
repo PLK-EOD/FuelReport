@@ -25,6 +25,22 @@ class GuiNoFlickerTests(unittest.TestCase):
         self.assertNotIn("_build(", inspect.getsource(FuelReportApp.choose_output))
         self.assertNotIn("_build(", inspect.getsource(FuelReportApp._add_files))
 
+    def test_main_screen_hides_internal_status_counters(self):
+        validation_card = inspect.getsource(FuelReportApp._build_validation_card)
+        generation_card = inspect.getsource(FuelReportApp._build_generation_card)
+        for technical in ("Нормалізовано", "Помилки рядків", "Відкрити CSV"):
+            self.assertNotIn(technical, validation_card)
+        for technical in ("Already correct", "Зелені рядки", "Жовті рядки", "Червоні рядки", "Конфлікти масел"):
+            self.assertNotIn(technical, generation_card)
+        self.assertIn("Деталі перевірки", validation_card)
+
+    def test_gui_uses_single_callback_driven_progress_area(self):
+        build = inspect.getsource(FuelReportApp._build)
+        worker = inspect.getsource(FuelReportApp._worker)
+        self.assertIn("ttk.Progressbar", build)
+        self.assertIn("progress_callback=self._queue_progress", worker)
+        self.assertNotIn("pack_forget", inspect.getsource(FuelReportApp._finish_success))
+
     def test_file_selection_updates_existing_widgets(self):
         try:
             app = FuelReportApp()

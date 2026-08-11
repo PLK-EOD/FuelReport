@@ -23,11 +23,21 @@ class ValidationPolicyTests(unittest.TestCase):
 
     def test_current_files_have_row_errors_but_no_blocking_errors(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = check_files(self.report, self.pzp, self.warehouse, Path(directory))
+            progress = []
+            result = check_files(self.report, self.pzp, self.warehouse, Path(directory), progress_callback=progress.append)
             self.assertEqual(result["row_errors"], 7)
             self.assertEqual(result["blocking_errors"], 0)
+            self.assertEqual(result["critical_issues"], 0)
             self.assertEqual(result["dates"], 5)
             self.assertTrue(formation_allowed(result))
+            row_issues = [issue for issue in result["issues"] if issue["severity"] == "ERROR"]
+            self.assertEqual(len(row_issues), 7)
+            self.assertTrue(all(issue["source_file"] and issue["source_sheet"] and issue["source_row"] for issue in row_issues))
+            determinate = [update for update in progress if update.state == "determinate"]
+            self.assertEqual((determinate[0].current, determinate[0].total), (0, 3))
+            self.assertEqual((determinate[-1].current, determinate[-1].total), (3, 3))
+            self.assertEqual(progress[-1].percentage, 100)
+            self.assertFalse(progress[-1].blocked)
 
             with (Path(directory) / "identifier_validation.csv").open("r", encoding="utf-8-sig", newline="") as handle:
                 rows = list(csv.DictReader(handle))
