@@ -57,7 +57,7 @@ class FuelReportApp(tk.Tk):
         title_box.pack(side="left")
         tk.Label(title_box, text="Паливне донесення", bg=self.colors["bg"], fg=self.colors["text"], font=("Segoe UI Semibold", 21)).pack(anchor="w")
         tk.Label(title_box, text="Формування місячного звіту", bg=self.colors["bg"], fg=self.colors["muted"], font=("Segoe UI", 10)).pack(anchor="w")
-        tk.Label(header, text="v1.0.3", bg=self.colors["card_alt"], fg=self.colors["muted"], font=("Segoe UI Semibold", 9), padx=8, pady=4).pack(side="right", padx=(8, 0))
+        tk.Label(header, text="v1.0.4", bg=self.colors["card_alt"], fg=self.colors["muted"], font=("Segoe UI Semibold", 9), padx=8, pady=4).pack(side="right", padx=(8, 0))
         theme = tk.OptionMenu(header, self.theme_name, "Система", "Світла", "Темна", command=self._change_theme)
         theme.configure(bg=self.colors["card"], fg=self.colors["text"], activebackground=self.colors["card_alt"], activeforeground=self.colors["text"], relief="flat", bd=0, highlightthickness=0, font=("Segoe UI", 9))
         theme["menu"].configure(bg=self.colors["card"], fg=self.colors["text"])
@@ -270,6 +270,7 @@ class FuelReportApp(tk.Tk):
         self.generation_state_label.pack(anchor="w", padx=16)
         metrics = (("Записано", "—"), ("Already correct", "—"), ("Пропущено", "—"), ("Конфлікти", "—"), ("Формули", "—"), ("Не знайдено", "—"), ("Витрата заповнено", "—"), ("Конфлікти витрати", "—"), ("Масла отримано", "—"), ("Масла витрачено", "—"), ("Номенклатури масел", "—"), ("Невідомі масла", "—"), ("Конфлікти масел", "—"))
         self.generation_metric_labels = self._metrics(card, metrics)
+        self.processed_metric_labels = self._metrics(card, (("Опрацьовані роздатки", "—"), ("Зелені рядки", "—"), ("Жовті рядки", "—"), ("Червоні рядки", "—")))
         actions = tk.Frame(card, bg=self.colors["card"])
         actions.pack(fill="x", padx=16, pady=(0, 14))
         self.open_result_button = FlatButton(actions, self.colors, "Відкрити донесення", self.open_generated_report, accent=True)
@@ -367,6 +368,9 @@ class FuelReportApp(tk.Tk):
         values = {"Записано": s["written"], "Already correct": s["already_correct"], "Пропущено": s["skipped"], "Конфлікти": s["conflict_nonzero"], "Формули": s["protected_formula"], "Не знайдено": s["not_found"], "Витрата заповнено": s["consumption_written"], "Конфлікти витрати": s["consumption_conflict_nonzero"], "Масла отримано": s.get("oil_received_written", 0), "Масла витрачено": s.get("oil_used_written", 0), "Номенклатури масел": s.get("oil_nomenclature_written", 0), "Невідомі масла": s.get("oil_unknown_nomenclatures", 0), "Конфлікти масел": s.get("oil_conflicts", 0)}
         for name, value in values.items():
             self.generation_metric_labels[name].configure(text=str(value))
+        processed_values = {"Опрацьовані роздатки": len(s.get("processed_files", [])), "Зелені рядки": s.get("processed_green", 0), "Жовті рядки": s.get("processed_yellow", 0), "Червоні рядки": s.get("processed_red", 0)}
+        for name, value in processed_values.items():
+            self.processed_metric_labels[name].configure(text=str(value))
 
     def _excel_files(self, multiple=False, allow_legacy=False):
         pattern = "*.xlsx *.xlsm *.xls" if allow_legacy else "*.xlsx *.xlsm"
@@ -410,6 +414,9 @@ class FuelReportApp(tk.Tk):
         self.verified = False
         self.validation_summary = None
         self.generation_summary = None
+        if hasattr(self, "processed_metric_labels"):
+            for label in self.processed_metric_labels.values():
+                label.configure(text="—")
         self._log(reason + ". Потрібна повторна перевірка.")
         self._update_report_card()
         self._update_distribution_card("pzp")
@@ -501,6 +508,9 @@ class FuelReportApp(tk.Tk):
             self._update_buttons()
             if not result["validation_pass"]:
                 modal(self, self.colors, "Помилка перевірки результату", "Донесення не позначено як успішно сформоване. Перегляньте validation_report.txt.")
+
+            if result.get("processed_warning"):
+                modal(self, self.colors, "Попередження", result["processed_warning"])
 
     def _finish_error(self, error: Exception) -> None:
         self.busy = False

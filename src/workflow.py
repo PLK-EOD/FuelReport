@@ -10,6 +10,7 @@ from dry_run import run_dry_run
 from identifier_validator import validate_selected_files
 from write_report import LOG_FIELDS, process_report
 from csv_safety import decode_excel_safe_identifier, protect_identifier_fields
+from processed_sources import create_processed_sources
 
 
 REPORT_EXTENSIONS = {".xlsx", ".xlsm"}
@@ -78,6 +79,15 @@ def generate(report: Path, pzp: list[Path], warehouse: list[Path], output_dir: P
                 writer.writerows(protect_identifier_fields(row_error_logs, {"vehicle_identifier", "normalized_identifier"}))
         summary["row_errors_skipped"] = len(row_error_logs)
         summary["skipped"] += len(row_error_logs)
+        if not summary["validation_pass"]:
+            summary.update({"processed_files": [], "processed_green": 0, "processed_yellow": 0, "processed_red": 0, "processed_warning": ""})
+            return summary
+        try:
+            summary.update(create_processed_sources(temporary_path, Path(summary["log_file"]), output_dir))
+            summary["processed_warning"] = ""
+        except Exception as error:
+            summary.update({"processed_files": [], "processed_green": 0, "processed_yellow": 0, "processed_red": 0})
+            summary["processed_warning"] = f"Донесення сформовано, але не вдалося створити опрацьовану копію роздатки: {error}"
         return summary
     finally:
         if temporary_path and temporary_path.exists():

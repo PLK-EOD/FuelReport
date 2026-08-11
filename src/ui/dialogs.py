@@ -47,7 +47,7 @@ def about(parent, colors) -> None:
     body = tk.Frame(window, bg=colors["card"], padx=24, pady=20)
     body.pack(fill="both", expand=True, padx=12, pady=12)
     tk.Label(body, text="FuelReport", bg=colors["card"], fg=colors["text"], font=("Segoe UI Semibold", 17)).pack(anchor="w")
-    tk.Label(body, text="Версія 1.0.3", bg=colors["card"], fg=colors["muted"], font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 14))
+    tk.Label(body, text="Версія 1.0.4", bg=colors["card"], fg=colors["muted"], font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 14))
     tk.Label(body, text="Локальна програма для автоматизації\nформування паливних донесень.", justify="left", bg=colors["card"], fg=colors["text"], font=("Segoe UI", 10)).pack(anchor="w")
     tk.Label(body, text=f"Автор:\n{AUTHOR_NAME}", justify="left", bg=colors["card"], fg=colors["text"], font=("Segoe UI", 10)).pack(anchor="w", pady=(16, 10))
     tk.Label(body, text="Зв'язок:", bg=colors["card"], fg=colors["muted"], font=("Segoe UI", 9)).pack(anchor="w")

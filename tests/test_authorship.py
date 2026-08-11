@@ -16,7 +16,7 @@ class AuthorshipTests(unittest.TestCase):
 
     def test_windows_metadata(self):
         metadata = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        for value in ("FuelReport", "1.0.3", "© 2026 Дмитро Поляк", "Дмитро Поляк"):
+        for value in ("FuelReport", "1.0.4", "© 2026 Дмитро Поляк", "Дмитро Поляк"):
             self.assertIn(value, metadata)
 
     def test_business_modules_unchanged_by_authorship_feature(self):

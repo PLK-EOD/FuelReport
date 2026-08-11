@@ -1,5 +1,13 @@
 # Журнал змін
 
+## 1.0.4
+
+- processed copies of source distribution sheets;
+- green/yellow/red row status highlighting;
+- source-row traceability;
+- processed source audit log;
+- original source integrity protection.
+
 ## 1.0.3
 
 - додано підтримку роздаток «Інші частини»;

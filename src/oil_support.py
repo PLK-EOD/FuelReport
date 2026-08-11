@@ -134,6 +134,16 @@ def build_oil_operations(source_path: Path, source_kind: str, blocks, target_oil
                 for oil_column, original_oil, oil in oil_columns:
                     amount = ws.cell(row, oil_column).value
                     if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount == 0:
+                        if amount not in (None, "", 0):
+                            operations.append({
+                                "operation": "oil", "source": f"{source_kind}: {source_path.name} / {ws.title}",
+                                "source_type": source_kind.upper(), "source_file": str(source_path.resolve()),
+                                "source_sheet": ws.title, "source_row": row,
+                                "vehicle_number": str(raw_identifier or "").strip(), "fuel_type": original_oil,
+                                "oil_nomenclature": oil, "amount": amount, "detected_block_name": "",
+                                "detected_target_row": "", "detected_target_column": "", "target_cell": "",
+                                "status": "invalid_amount",
+                            })
                         continue
                     candidates = target_rows.get(identifier, []) if identifier else []
                     if not identifier:
@@ -151,6 +161,9 @@ def build_oil_operations(source_path: Path, source_kind: str, blocks, target_oil
                     operations.append({
                         "operation": "oil",
                         "source": f"{source_kind}: {source_path.name} / {ws.title}",
+                        "source_type": source_kind.upper(),
+                        "source_file": str(source_path.resolve()),
+                        "source_sheet": ws.title,
                         "source_row": row,
                         "vehicle_number": str(raw_identifier or "").strip(),
                         "fuel_type": original_oil,

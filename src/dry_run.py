@@ -24,7 +24,7 @@ TARGET_PATTERN = "ДОНЕСЕННЯ*.xlsx"
 TARGET_SHEET = "Табл витрати"
 
 REPORT_FIELDS = (
-    "operation", "source", "source_row", "vehicle_number", "fuel_type", "oil_nomenclature", "amount",
+    "operation", "source", "source_type", "source_file", "source_sheet", "source_row", "vehicle_number", "fuel_type", "oil_nomenclature", "amount",
     "detected_block_name", "detected_target_row", "detected_target_column",
     "target_cell", "status",
 )
@@ -243,8 +243,19 @@ def build_operations(source_path: Path, source_kind: str, blocks: list[FuelBlock
                 except IdentifierNormalizationError:
                     vehicle = ""
                 for fuel_column, fuel_name in fuels:
-                    amount = numeric_amount(ws.cell(row, fuel_column).value)
+                    raw_amount = ws.cell(row, fuel_column).value
+                    amount = numeric_amount(raw_amount)
                     if amount is None:
+                        if raw_amount not in (None, "", 0):
+                            operations.append({
+                                "operation": "fuel", "source": f"{source_kind}: {source_path.name} / {ws.title}",
+                                "source_type": source_kind.upper(), "source_file": str(source_path.resolve()),
+                                "source_sheet": ws.title, "source_row": row,
+                                "vehicle_number": str(raw_vehicle or "").strip(), "fuel_type": fuel_name,
+                                "amount": raw_amount, "detected_block_name": "", "detected_target_row": "",
+                                "detected_target_column": get_column_letter(target_columns[source_kind]),
+                                "target_cell": "", "status": "invalid_amount",
+                            })
                         continue
                     block, status = choose_block(fuel_name, blocks)
                     target_row = None
@@ -265,6 +276,9 @@ def build_operations(source_path: Path, source_kind: str, blocks: list[FuelBlock
                     operations.append({
                         "operation": "fuel",
                         "source": f"{source_kind}: {source_path.name} / {ws.title}",
+                        "source_type": source_kind.upper(),
+                        "source_file": str(source_path.resolve()),
+                        "source_sheet": ws.title,
                         "source_row": row,
                         "vehicle_number": str(raw_vehicle or "").strip(),
                         "fuel_type": fuel_name,
