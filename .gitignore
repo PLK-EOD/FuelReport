@@ -9,6 +9,23 @@ __pycache__/
 build/
 dist/
 dist-portable/
+/build-*/
+/dist-*/
+
+# Additional Python/test caches
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local GUI smoke-test and release bookkeeping artifacts
+/gui-smoke-*.png
+/.codex_release_paths.tmp
+
+# Temporary project directories
+/tmp*/
 
 # Operational data and generated reports
 input/
