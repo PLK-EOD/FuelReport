@@ -10,6 +10,10 @@ on:
         description: Release tag to build
         required: true
         type: string
+      upload_to_release:
+        description: Upload the package to the existing GitHub release draft
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,8 +48,30 @@ jobs:
         run: |
           $archive = "FuelReport-$($env:RELEASE_TAG.Substring(1)).zip"
           Compress-Archive -Path dist/FuelReport -DestinationPath $archive
+          $env:RELEASE_ARCHIVE = $archive
+          python -c "import os, zipfile; z = zipfile.ZipFile(os.environ['RELEASE_ARCHIVE']); assert z.testzip() is None; assert z.read('FuelReport/FuelReport.exe')[:2] == b'MZ'; assert os.environ['RELEASE_TAG'][1:].encode() in z.read('FuelReport/README.txt')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash $archive -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: windows-portable
           path: FuelReport-*.zip
           if-no-files-found: error
+
+  attach:
+    if: inputs.upload_to_release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable
+      - name: Attach the verified package to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" "FuelReport-${RELEASE_TAG#v}.zip" --repo "$GITHUB_REPOSITORY"
