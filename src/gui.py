@@ -94,7 +94,7 @@ class FuelReportApp(tk.Tk):
         title_box.pack(side="left")
         tk.Label(title_box, text="Паливне донесення", bg=self.colors["bg"], fg=self.colors["text"], font=("Segoe UI Semibold", 21)).pack(anchor="w")
         tk.Label(title_box, text="Формування місячного звіту", bg=self.colors["bg"], fg=self.colors["muted"], font=("Segoe UI", 10)).pack(anchor="w")
-        tk.Label(header, text="v1.0.4", bg=self.colors["card_alt"], fg=self.colors["muted"], font=("Segoe UI Semibold", 9), padx=8, pady=4).pack(side="right", padx=(8, 0))
+        tk.Label(header, text="v1.0.4.1", bg=self.colors["card_alt"], fg=self.colors["muted"], font=("Segoe UI Semibold", 9), padx=8, pady=4).pack(side="right", padx=(8, 0))
         theme = tk.OptionMenu(header, self.theme_name, "Система", "Світла", "Темна", command=self._change_theme)
         theme.configure(bg=self.colors["card"], fg=self.colors["text"], activebackground=self.colors["card_alt"], activeforeground=self.colors["text"], relief="flat", bd=0, highlightthickness=0, font=("Segoe UI", 9))
         theme["menu"].configure(bg=self.colors["card"], fg=self.colors["text"])

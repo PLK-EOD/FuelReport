@@ -1,0 +1,41 @@
+name: Windows release package
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build FuelReport
+        run: cmd /c build.bat
+      - name: Verify version, run regressions and smoke-test the executable
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $metadata = (Get-Item 'dist/FuelReport/FuelReport.exe').VersionInfo
+          if ($metadata.FileVersion -ne $version -or $metadata.ProductVersion -ne $version) {
+            throw "Executable version does not match $env:GITHUB_REF_NAME"
+          }
+          .\.venv-build\Scripts\python.exe -m unittest discover -s tests -p test_report_format_validation.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe -m unittest discover -s tests -p test_authorship.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\scripts\smoke_test_build.ps1
+      - name: Archive the portable application
+        run: |
+          $archive = "FuelReport-$($env:GITHUB_REF_NAME.Substring(1)).zip"
+          Compress-Archive -Path dist/FuelReport -DestinationPath $archive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: FuelReport-*.zip
+          if-no-files-found: error

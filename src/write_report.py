@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 from collections import defaultdict
+from copy import copy
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -397,6 +398,24 @@ def formula_map(ws) -> dict[str, str]:
     }
 
 
+def cell_formatting(cell, workbook_formats: dict[int, tuple]) -> tuple:
+    """Resolve formatting properties, using style IDs only within one workbook."""
+    style_id = cell.style_id
+    if style_id not in workbook_formats:
+        # openpyxl wraps style components in proxies. Copy to compare the underlying values.
+        workbook_formats[style_id] = (
+            copy(cell.font),
+            copy(cell.fill),
+            copy(cell.border),
+            copy(cell.alignment),
+            cell.number_format,
+            copy(cell.protection),
+            cell.quotePrefix,
+            cell.pivotButton,
+        )
+    return workbook_formats[style_id]
+
+
 def validate(source_path: Path, allowed_cells: set[str], logs: list[dict[str, object]], output_file: Path = OUTPUT_FILE, validation_file: Path = VALIDATION_FILE) -> bool:
     original = load_workbook(source_path, data_only=False)
     result = load_workbook(output_file, data_only=False)
@@ -409,6 +428,8 @@ def validate(source_path: Path, allowed_cells: set[str], logs: list[dict[str, ob
         passed &= sheet_names_ok
         all_changes = []
         style_changes = []
+        original_formats = {}
+        result_formats = {}
         for sheet_name in original.sheetnames:
             before, after = original[sheet_name], result[sheet_name]
             dimensions_ok = (before.max_row, before.max_column) == (after.max_row, after.max_column)
@@ -428,7 +449,7 @@ def validate(source_path: Path, allowed_cells: set[str], logs: list[dict[str, ob
                     old_cell, new_cell = before.cell(row, column), after.cell(row, column)
                     if old_cell.value != new_cell.value:
                         all_changes.append((sheet_name, old_cell.coordinate, old_cell.value, new_cell.value))
-                    if old_cell._style != new_cell._style:
+                    if cell_formatting(old_cell, original_formats) != cell_formatting(new_cell, result_formats):
                         style_changes.append((sheet_name, old_cell.coordinate))
         actual_target_changes = {coordinate for sheet, coordinate, _, _ in all_changes if sheet == TARGET_SHEET}
         forbidden_changes = [(sheet, coordinate) for sheet, coordinate, _, _ in all_changes if sheet != TARGET_SHEET or coordinate not in allowed_cells]
