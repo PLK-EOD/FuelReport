@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -11,8 +17,12 @@ permissions:
 jobs:
   package:
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -20,10 +30,10 @@ jobs:
         run: cmd /c build.bat
       - name: Verify version, run regressions and smoke-test the executable
         run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $version = $env:RELEASE_TAG.Substring(1)
           $metadata = (Get-Item 'dist/FuelReport/FuelReport.exe').VersionInfo
           if ($metadata.FileVersion -ne $version -or $metadata.ProductVersion -ne $version) {
-            throw "Executable version does not match $env:GITHUB_REF_NAME"
+            throw "Executable version does not match $env:RELEASE_TAG"
           }
           .\.venv-build\Scripts\python.exe -m unittest discover -s tests -p test_report_format_validation.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -32,7 +42,7 @@ jobs:
           .\scripts\smoke_test_build.ps1
       - name: Archive the portable application
         run: |
-          $archive = "FuelReport-$($env:GITHUB_REF_NAME.Substring(1)).zip"
+          $archive = "FuelReport-$($env:RELEASE_TAG.Substring(1)).zip"
           Compress-Archive -Path dist/FuelReport -DestinationPath $archive
       - uses: actions/upload-artifact@v4
         with:
